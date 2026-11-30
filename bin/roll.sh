@@ -25,8 +25,9 @@ done
 idle_now() {
   local c=$1 name url slug
   docker exec "$c" sh -c 'ps -eo comm= | grep -qx Runner.Worker' 2>/dev/null && return 1
-  name=$(docker exec "$c" sh -c 'grep -o "\"agentName\" *: *\"[^\"]*\"" /actions-runner/.runner 2>/dev/null' | sed 's/.*: *"\(.*\)"/\1/')
-  url=$(docker exec "$c" sh -c 'grep -o "\"gitHubUrl\" *: *\"[^\"]*\"" /actions-runner/.runner 2>/dev/null' | sed 's/.*: *"\(.*\)"/\1/')
+  # .runner spells its keys agentName or AgentName, depending on how the runner was registered.
+  name=$(docker exec "$c" sh -c 'grep -io "\"agentName\" *: *\"[^\"]*\"" /actions-runner/.runner 2>/dev/null' | sed 's/.*: *"\(.*\)"/\1/')
+  url=$(docker exec "$c" sh -c 'grep -io "\"gitHubUrl\" *: *\"[^\"]*\"" /actions-runner/.runner 2>/dev/null' | sed 's/.*: *"\(.*\)"/\1/')
   [ -n "$name" ] && [ -n "$url" ] || return 1          # between jobs: registering; not idle
   slug=${url#https://github.com/}
   local scope=repos/$slug

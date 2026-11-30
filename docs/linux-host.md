@@ -106,11 +106,13 @@ sudo install -d -o ci -g ci -m 755 /opt/my-ci
   `sudo -u ci -H env XDG_RUNTIME_DIR=/run/user/$(id -u ci) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ci)/bus systemctl --user status`.
   Its logs: `sudo journalctl _SYSTEMD_USER_UNIT=<unit>.service`.
 
-## The controller and the watchdog
+## The registrar, the controller and the watchdog
 
-Both install as `ci`'s systemd user units:
+All three install as `ci`'s systemd user units. The registrar first: without it, no runner
+registers ([github-app.md](github-app.md#3-runners)).
 
 ```bash
+werkbank/registrar/install-systemd.sh /opt/my-ci                        # service: werkbank-registrar
 werkbank/controller/install-systemd.sh /opt/my-ci/overflow.json         # service: werkbank-overflow
 werkbank/maintenance/install-systemd.sh /opt/my-ci                      # timer: werkbank-maintenance, every 15 min
 ```

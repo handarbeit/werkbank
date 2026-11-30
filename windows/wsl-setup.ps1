@@ -4,7 +4,9 @@
 #   .\wsl-setup.ps1 -Source <deployment dir> [-Processors 12] [-Memory 24GB] [-Location D:\wsl\ci-runners]
 #
 # Run elevated as an admin. -Source holds the deployment's compose.yml (extending
-# werkbank/compose/runner.yml; see examples/wsl) and its .env. Re-runnable.
+# werkbank/compose/runner.yml; see examples/wsl) and its .env. Re-runnable: it also brings the
+# image and the registrar up to date after a werkbank update, and `docker compose up -d` then
+# recreates any runner whose configuration changed, mid-job or not, so run it while they're idle.
 #
 # Why a distro of its own rather than your everyday one:
 # - It can live on a different drive (images and job trees grow the VHDX).
@@ -85,28 +87,39 @@ InDistro 'command -v docker >/dev/null || { apt-get update -qq && DEBIAN_FRONTEN
 Step 'runners'
 if (-not (Test-Path (Join-Path $Source '.env'))) { Write-Host 'no .env (tokens) yet: skipping runners'; return }
 # Interop is off, so the distro cannot read Windows files; pipe each one in: the deployment's
-# compose.yml and .env, plus the werkbank files it extends. The image is built once by hand:
-# compose would build it per service, and without buildx the second one fails on the tag the first
-# just made.
-InDistro "mkdir -p $Deploy/werkbank/image $Deploy/werkbank/compose && chmod 700 $Deploy"
+# compose.yml and .env, plus the werkbank files it uses (the image, the shared compose file and the
+# registrar). Each goes as base64, so binary files (image/keys) arrive intact; text files lose any
+# \r a CRLF checkout (core.autocrlf) added. The image is built once by hand: compose would build it
+# per service, and without buildx the second one fails on the tag the first just made.
+InDistro "mkdir -p $Deploy/werkbank/image/keys $Deploy/werkbank/compose $Deploy/werkbank/registrar && chmod 700 $Deploy"
 $files = @{
-  (Join-Path $Source 'compose.yml')                  = "$Deploy/compose.yml"
-  (Join-Path $Source '.env')                         = "$Deploy/.env"
-  (Join-Path $Werkbank 'image\Dockerfile')           = "$Deploy/werkbank/image/Dockerfile"
-  (Join-Path $Werkbank 'image\clean-start.sh')       = "$Deploy/werkbank/image/clean-start.sh"
-  (Join-Path $Werkbank 'compose\runner.yml')         = "$Deploy/werkbank/compose/runner.yml"
+  (Join-Path $Source 'compose.yml')            = "$Deploy/compose.yml"
+  (Join-Path $Source '.env')                   = "$Deploy/.env"
+  (Join-Path $Werkbank 'compose\runner.yml')   = "$Deploy/werkbank/compose/runner.yml"
+  (Join-Path $Werkbank 'registrar\registrar.py') = "$Deploy/werkbank/registrar/registrar.py"
+  (Join-Path $Werkbank 'registrar\install-systemd.sh') = "$Deploy/werkbank/registrar/install-systemd.sh"
 }
+foreach ($f in Get-ChildItem -File (Join-Path $Werkbank 'image')) { $files[$f.FullName] = "$Deploy/werkbank/image/$($f.Name)" }
+foreach ($f in Get-ChildItem -File (Join-Path $Werkbank 'image\keys')) { $files[$f.FullName] = "$Deploy/werkbank/image/keys/$($f.Name)" }
 foreach ($f in $files.Keys) {
-  Get-Content -Raw $f | wsl.exe -d $Distro -u root -- bash -c "tr -d '\r' > $($files[$f])"
+  $dest = $files[$f]
+  $strip = if ($dest -like '*/keys/*') { 'cat' } else { "tr -d '\r'" }
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) |
+    wsl.exe -d $Distro -u root -- bash -c "base64 -d | $strip > $dest"
+  if ($LASTEXITCODE) { throw "copying $f into $Distro failed" }
 }
 $project = ($Distro.ToLower() -replace '[^a-z0-9_-]', '')
+# The registrar first (a system service: this distro runs everything as root), so the runners
+# register as they start. It holds the App key, from .env; the containers hold none.
 InDistro @"
 set -e
-cd $Deploy && chmod 600 .env && chmod 755 werkbank/image/clean-start.sh
+cd $Deploy && chmod 600 .env && chmod 755 werkbank/image/*.sh werkbank/registrar/*.sh werkbank/registrar/registrar.py
+command -v python3 >/dev/null && command -v openssl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 openssl >/dev/null; }
 image=`$(grep -s '^WERKBANK_IMAGE=' .env | cut -d= -f2-); image=`${image:-werkbank-runner:local}
 docker build -q -t "`$image" werkbank/image
 docker volume create ${project}_runner-caches >/dev/null
 docker run --rm --entrypoint chown -v ${project}_runner-caches:/caches "`$image" runner:runner /caches
+werkbank/registrar/install-systemd.sh $Deploy
 docker compose up -d --no-build --remove-orphans
 docker compose ps --format '{{.Name}} {{.Status}}'
 "@

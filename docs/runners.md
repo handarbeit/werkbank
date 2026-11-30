@@ -90,12 +90,13 @@ the busy ones and exits 1 if it skipped any. The watchdog uses it to move runner
 
 ## Runner versions
 
-**Runners don't update themselves** (`DISABLE_AUTO_UPDATE` in `compose/runner.yml`). By default
-a runner updates itself after a job when GitHub has released a newer version. It moves `bin/` and
-`externals/` aside, starts an updater, and exits. In an ephemeral container that exit restarts
-the container, which can cut the update short and leave no runner at all. The container then
-crash-loops (`./bin/Runner.Listener: No such file or directory`) until it's recreated, and since
-every runner hits the next release within hours, a whole tier can go dark at once.
+**Runners don't update themselves.** The registrar registers each one just in time, and GitHub
+registers such runners with updates disabled. By default a runner updates itself after a job when
+GitHub has released a newer version. It moves `bin/` and `externals/` aside, starts an updater,
+and exits. In an ephemeral container that exit restarts the container, which can cut the update
+short and leave no runner at all. The container then crash-loops
+(`./bin/Runner.Listener: No such file or directory`) until it's recreated, and since every runner
+hits the next release within hours, a whole tier can go dark at once.
 
 The watchdog keeps the image current instead. Every `RUNNER_CHECK_HOURS` (6) it compares the
 image's runner with GitHub's latest release, and if there's a newer one it rebuilds the image on
@@ -151,10 +152,16 @@ replaced*. GitHub keeps only one *pending* run per concurrency group even with
 
 ## Credentials
 
-Register runners with a GitHub App, not a personal token: an ephemeral runner asks for a
-registration token after every job, and on a personal token that spends the person's API quota.
-[github-app.md](github-app.md) has the setup. Whatever the credential, name it per service in
-`environment:` and don't give services `env_file: .env`: the image keeps only its own variables
-(`ACCESS_TOKEN`, `APP_*`) out of the jobs' environment, so anything else in the container's
-environment is visible to every job. Even those are readable by a job that uses sudo; see
-[github-app.md](github-app.md#what-a-job-can-see).
+No credential goes into a runner container. The GitHub App's key stays in the host's `.env`, and
+the **registrar** (`registrar/registrar.py`, a service on the host) registers each container as it
+starts and hands it a registration for one job. A container that holds a credential in its
+environment refuses to start. [github-app.md](github-app.md) has the setup, and
+[what a job can see](github-app.md#what-a-job-can-see).
+
+Don't give services `env_file: .env` either: everything in a container's environment is visible to
+every job.
+
+If the registrar stops, running runners finish their jobs, but each container then waits for a
+registration (`start-runner: waiting for a registration`), gives up after
+`REGISTRATION_TIMEOUT` (180 s), and is restarted by Docker to wait again. They register as soon as
+the registrar is back. The watchdog alerts when its heartbeat stops.

@@ -20,8 +20,8 @@ for prefix in /opt/hostedtoolcache/node/*/*/; do
 done
 # A runner that updated itself moves bin/ and externals/ aside (bin.<old version>) before
 # installing the new ones; if the container restarts mid-update, there is no runner left and it
-# crash-loops. Runners here don't self-update (DISABLE_AUTO_UPDATE), but if one ever did, put the
-# old version back rather than loop forever.
+# crash-loops. Runners here don't self-update (GitHub registers just-in-time runners with
+# updates disabled), but if one ever did, put the old version back rather than loop forever.
 for d in bin externals; do
   d=/actions-runner/$d
   [ -n "$(ls -A "$d" 2>/dev/null)" ] && continue

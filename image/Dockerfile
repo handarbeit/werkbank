@@ -1,5 +1,6 @@
 # The runner image: GitHub's official runner image plus what GitHub's ubuntu-latest has and it
-# lacks, and our own start-up (clean-start.sh, then register.sh).
+# lacks, and our own start-up (clean-start.sh, then start-runner.sh). The image holds no
+# credential: the host registers each container as it starts (registrar/registrar.py).
 # Builds for the host's architecture (arm64 on Apple silicon, amd64 on x64 hosts).
 
 # The base, pinned to a release and its digest: a build gets exactly this image, whatever the tag
@@ -60,8 +61,8 @@ RUN apt-get update \
 RUN npx -y playwright@1.65.1 install-deps chromium \
  && rm -rf /var/lib/apt/lists/* /root/.npm
 
-# Start-up: wipe the last job's files, then register and run as `runner` (see the scripts).
-COPY clean-start.sh register.sh /usr/local/bin/
+# Start-up: wipe the last job's files, then take the host's registration and run as `runner`.
+COPY clean-start.sh start-runner.sh /usr/local/bin/
 WORKDIR /actions-runner
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/clean-start.sh"]
-CMD ["/usr/local/bin/register.sh"]
+CMD ["/usr/local/bin/start-runner.sh"]
