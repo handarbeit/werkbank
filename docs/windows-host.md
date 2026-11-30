@@ -53,6 +53,11 @@ own**:
 - **Docker Engine inside the distro**, not Docker Desktop.
 - Can be torn down with `wsl --unregister <distro>` without touching anything else.
 
+The registrar runs inside the distro as a system service (`werkbank-registrar`; logs:
+`journalctl -u werkbank-registrar`), installed by `wsl-setup.ps1`, with the App key from the
+`.env` it copied in. The containers hold no credential ([github-app.md](github-app.md#3-runners)).
+To update werkbank there, re-run `wsl-setup.ps1` while the runners are idle.
+
 The WSL distro doesn't run the watchdog, so its runner image doesn't follow Actions runner
 releases by itself ([runners.md](runners.md#runner-versions)). Runners there don't update
 themselves either, so nothing breaks; rebuild inside the distro every few weeks, or when the Mac's

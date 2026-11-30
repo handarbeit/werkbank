@@ -15,6 +15,7 @@
 #             rebuild the image (docs/runners.md, "Runner versions").
 # Every run:  recreate runners still on an older image, each only while idle (bin/roll.sh --once).
 # Every run:  (optional) check that other hosts' runners are online: EXPECT_RUNNERS, below.
+# Every run:  alert if the registrar (registrar/registrar.py) has stopped.
 # Alerts:     a desktop notification on macOS, the journal on Linux, and, with PUSHOVER_TOKEN and
 #             PUSHOVER_USER in .env, a push to Pushover (docs/alerts.md).
 # Once a day, only while no runner is mid-job:
@@ -224,9 +225,31 @@ if [ -f "$hb" ] && [ -n "$(find "$hb" -mmin +5 2>/dev/null)" ]; then
   fi
 fi
 
+# --- registrar heartbeat ---------------------------------------------------------
+# Runner containers hold no credential: the host's registrar registers each one as it starts
+# (registrar/registrar.py). If it stops, running runners finish their jobs, but none comes back
+# after one, so CI drains away. Its heartbeat is touched at least every 30 s; alert when it is
+# 5 minutes old (or missing while runners need it), at most once an hour.
+if [ -n "$(docker ps -q --filter label=io.handarbeit.werkbank.registrar 2>/dev/null)" ]; then
+  if [ "$(uname)" = Darwin ]; then reg_state="$HOME/Library/Application Support/werkbank/registrar"
+  else reg_state="${XDG_STATE_HOME:-$HOME/.local/state}/werkbank/registrar"; fi
+  reg_hb="$reg_state/heartbeat-$(printf '%s' "$(pwd -P)" | tr -c 'A-Za-z0-9' '_')"
+  if [ ! -f "$reg_hb" ] || [ -n "$(find "$reg_hb" -mmin +5 2>/dev/null)" ]; then
+    if [ -z "$(find "$STATE/registrar-warned" -mmin -60 2>/dev/null)" ]; then
+      touch "$STATE/registrar-warned"
+      log "registrar heartbeat is stale or missing ($reg_hb)"
+      notify "The runner registrar is not running: runners stop coming back after their jobs." 1
+    fi
+  elif [ -f "$STATE/registrar-warned" ]; then
+    rm -f "$STATE/registrar-warned"
+    log "registrar heartbeat is back"
+    notify "The runner registrar is running again."
+  fi
+fi
+
 # --- runner upgrades ---------------------------------------------------------
-# Runners don't update themselves (DISABLE_AUTO_UPDATE, compose/runner.yml): an ephemeral
-# container's self-update can leave it with no runner. GitHub stops sending jobs to a runner some
+# Runners don't update themselves: GitHub registers just-in-time runners with updates disabled
+# (registrar/registrar.py), and an ephemeral container's self-update could leave it with no runner. GitHub stops sending jobs to a runner some
 # weeks after a newer release, so the image follows releases here instead: it is rebuilt on
 # GitHub's official runner image for the new release, pinned to the digest that release's tag
 # has now (bin/pin-base.sh --print). GitHub publishes that image with the release; until it

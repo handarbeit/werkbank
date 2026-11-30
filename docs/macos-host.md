@@ -75,6 +75,13 @@ sudo bash werkbank/macos/setup.sh /path/to/macos-runners.conf   # see examples/m
   fixed path under `$HOME` (key it by `$RUNNER_NAME`), or a step that shuts down every simulator
   (`xcrun simctl shutdown all`). The cleanup agent already waits until no runner has a job.
 
+## The registrar (`registrar/`)
+
+`registrar/install-launchd.sh /path/to/deployment` runs the registrar as a LaunchAgent of the user
+whose Docker runs the runners. It registers each runner container as it starts, with the App key
+from the deployment's `.env`, so the containers hold no credential
+([github-app.md](github-app.md#3-runners)). Log: `~/Library/Logs/io.handarbeit.werkbank.registrar.log`.
+
 ## The watchdog (`maintenance/`)
 
 `maintenance/install-launchd.sh /path/to/deployment` runs `host-maintenance.sh` every 15 minutes:

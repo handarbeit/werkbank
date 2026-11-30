@@ -59,36 +59,55 @@ that is still a placeholder reads as empty), check the line before you delete th
 
 ## 3. Runners
 
-The runner image signs in as the App when `APP_ID`, `APP_PRIVATE_KEY` and `APP_LOGIN` are set,
-instead of `ACCESS_TOKEN`:
+The key stays on the host. Each runner names its App and the `.env` variable that holds the key,
+not the key itself:
 
 ```yaml
 x-org: &org
   RUNNER_SCOPE: org
   ORG_NAME: my-org
-  APP_ID: "123456"                 # not secret
-  APP_PRIVATE_KEY: ${MY_APP_KEY}   # from .env
-  APP_LOGIN: my-org                # the account the App is installed on
+  APP_ID: "123456"            # not secret
+  APP_KEY_VAR: MY_APP_KEY     # the .env variable with the key; the container never sees the key
 ```
 
-Name each credential per service, as above. **Don't give the services `env_file: .env`**: that
-puts every variable in `.env` into every container, and the image keeps only its own variables
-(`ACCESS_TOKEN`, `APP_*`) out of the jobs' environment, so any job step, or any dependency's
-install script, could read the rest.
+The **registrar** (`registrar/registrar.py`), a small service on the host, does the registering.
+Each time a runner container starts, it reads these settings from the container's configuration,
+signs in as the App with the key from `.env`, asks GitHub for a *just-in-time* registration (one
+runner, one job, no self-updates) and writes it into the container's `/run/werkbank`, a tmpfs
+that is empty at every container start. `image/start-runner.sh` reads it, deletes it and starts
+the runner. When a container stops before its job, the registrar removes its runner from GitHub.
+Install it once per deployment, before the first `docker compose up`:
+
+```bash
+werkbank/registrar/install-launchd.sh .   # macOS
+werkbank/registrar/install-systemd.sh .   # Linux (a system service when run as root, as in WSL)
+```
+
+**Don't give the services `env_file: .env`**: that puts every variable in `.env` into every
+container, where jobs can read it. A container whose environment holds a credential
+(`APP_PRIVATE_KEY`, `ACCESS_TOKEN`, `RUNNER_TOKEN`) refuses to start, and the registrar refuses
+to register it.
 
 ### What a job can see
 
-Jobs don't inherit the credentials, but they are still in the container's starting environment,
-and jobs have passwordless sudo (as on `ubuntu-latest`), so a job can read them:
-`sudo cat /proc/1/environ`. Any workflow, or any dependency's install script, in any repo that
-can use these runners can therefore take the App's private key. That is one reason to keep public
-repos off them. Keeping the key out of the containers altogether (the host would mint a
-single-use just-in-time runner config for each container) is planned.
+Jobs have passwordless sudo (as on `ubuntu-latest`), so a job can read anything in its container:
+the environment of every process, every file, every process's memory. What is there:
 
-Recreate the runners with `werkbank/bin/roll.sh` and check one:
+- No App key and no GitHub token. The key is read only by the registrar, on the host.
+- Its own runner's settings (`/actions-runner/.runner`, `.credentials`), for the runner it is
+  already running on, which GitHub removes after this one job.
+- Nothing for any other runner. The registrar makes at most one registration per container start,
+  and only for a container that is waiting for one, so a job can't obtain a second one to run a
+  runner of its own elsewhere: it can't restart its own container.
+
+Before this design the key was in each container's environment, readable with
+`sudo cat /proc/1/environ`. If your runners ever ran that way, rotate the key (below).
+
+Check a runner after recreating it with `werkbank/bin/roll.sh`:
 
 ```bash
-docker compose logs <service> | grep -E "Obtaining access token|Runner successfully added|ERROR"
+docker compose logs <service> | grep start-runner   # "registered as <name>"
+tail ~/Library/Logs/io.handarbeit.werkbank.registrar.log   # or: journalctl [--user] -u werkbank-registrar
 ```
 
 ## 4. The overflow controller
@@ -122,9 +141,18 @@ because that's what repo-level registration requires.
 ## Repos outside the org
 
 An App that can be installed "only on this account" can't be installed on a personal account or
-another org. A repo-level runner for a repo there needs its own App created under that account,
-or a fine-grained PAT with repository permission "Administration: Read and write" on that repo
-(`ACCESS_TOKEN`, as before). Such runners are usually few, so the PAT's quota cost is small.
+another org. A runner for a repo there needs its own App, created under that account with the
+same permissions (on that repo, **Repository → Administration: Read and write**, which repo-level
+registration requires). Give that service its own `APP_ID` and `APP_KEY_VAR`; the registrar finds
+the installation from `REPO_URL`. Runner containers take no personal access tokens.
+
+## Rotate the key
+
+A key that was ever readable by a job should be replaced. In the App's settings, **Generate a
+private key** (the old one keeps working meanwhile), put the new one in each host's `.env` as in
+step 2, and check that runners still register: the registrar reads `.env` for every registration,
+so it needs no restart, though the overflow controller does. Then **Delete** the old key in the
+App's settings. Nothing needs recreating: no container holds the key.
 
 ## Retire the old token
 

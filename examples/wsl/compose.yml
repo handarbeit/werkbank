@@ -10,8 +10,7 @@ x-org: &org
   RUNNER_SCOPE: org
   ORG_NAME: my-org
   APP_ID: "123456"                 # the org's GitHub App (docs/github-app.md)
-  APP_PRIVATE_KEY: ${MY_APP_KEY}   # from .env; no env_file, which would hand .env to jobs
-  APP_LOGIN: my-org
+  APP_KEY_VAR: MY_APP_KEY          # the .env variable with its key: the registrar's, not the container's
   RUNNER_NAME_PREFIX: wsl-my-org
   LABELS: orb-overflow,orb-x64,tier-3
 
