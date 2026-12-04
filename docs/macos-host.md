@@ -90,7 +90,8 @@ from the deployment's `.env`, so the containers hold no credential
 - **Disk floor:** notify under `WARN_GB` free, stop the Linux runners under `STOP_GB` (a full disk
   can stop the Docker VM itself, taking every job down), restart them at `START_GB`.
 - **Daily, only while no runner is mid-job:** wipe the shared cache volume past `CACHE_MAX_GB`
-  (it refills on demand), and prune dangling images.
+  (it refills on demand), prune dangling images, and trim Docker's build cache (entries unused for
+  `BUILD_CACHE_DAYS`, 7, then down to `BUILD_CACHE_MAX_GB`, 10).
 - **pnpm store repair** ([pnpm.md](pnpm.md)).
 - **Runner upgrades:** rebuild the image when GitHub releases a new Actions runner, and move idle
   runners onto it ([runners.md](runners.md#runner-versions)). It needs `gh` to check that a

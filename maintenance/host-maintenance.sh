@@ -20,7 +20,10 @@
 #             PUSHOVER_USER in .env, a push to Pushover (docs/alerts.md).
 # Once a day, only while no runner is mid-job:
 #   the shared cache volume is wiped if it exceeds CACHE_MAX_GB (it refills
-#   on demand), and dangling Docker images are pruned.
+#   on demand), dangling Docker images are pruned, and Docker's build cache is trimmed: entries
+#   unused for BUILD_CACHE_DAYS go, then the rest is cut to BUILD_CACHE_MAX_GB. That cache is
+#   shared by every build on this Docker, not just the runner image's; trimming it only makes the
+#   next build of something old slower.
 set -uo pipefail
 
 WERKBANK="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,6 +38,8 @@ START_GB=10
 # DISKS="/ /Volumes/CI" (on macOS, OrbStack's storage location; on Linux, Docker's data-root).
 DISKS="/"
 CACHE_MAX_GB=12
+BUILD_CACHE_DAYS=7
+BUILD_CACHE_MAX_GB=10
 SNAPSHOT_KEEP_HOURS=2
 RUNNER_CHECK_HOURS=6
 # The runner image (for throwaway containers on the cache volume) and that volume's name: compose
@@ -331,5 +336,10 @@ if [ "${cache_mb:-0}" -gt $((CACHE_MAX_GB * 1024)) ]; then
   log "cache volume was ${cache_mb}M > ${CACHE_MAX_GB}G: wiped"
 fi
 docker image prune -f >/dev/null 2>&1
+# Build cache: images rebuilt by the runner upgrade above, and anything else built on this Docker.
+# Never pruned before 2026-12; one host had 15 GB of it, nearly all reclaimable.
+bc_freed=$( { docker builder prune -f --filter "until=$((BUILD_CACHE_DAYS * 24))h"
+              docker builder prune -f --max-used-space "${BUILD_CACHE_MAX_GB}GB"; } 2>/dev/null \
+            | awk '/^Total:/ {printf "%s ", $2}')
 touch "$STATE/daily"
-log "daily hygiene done: cache ${cache_mb}M, free $(free_gb)G"
+log "daily hygiene done: cache ${cache_mb}M, build cache freed ${bc_freed:-nothing}, free $(free_gb)G"
