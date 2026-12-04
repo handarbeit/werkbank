@@ -58,11 +58,16 @@ The registrar runs inside the distro as a system service (`werkbank-registrar`; 
 `.env` it copied in. The containers hold no credential ([github-app.md](github-app.md#3-runners)).
 To update werkbank there, re-run `wsl-setup.ps1` while the runners are idle.
 
-The WSL distro doesn't run the watchdog, so its runner image doesn't follow Actions runner
-releases by itself ([runners.md](runners.md#runner-versions)). Runners there don't update
-themselves either, so nothing breaks; rebuild inside the distro every few weeks, or when the Mac's
-watchdog reports a new release: `docker compose build --pull`, then recreate the runners as they go
-idle.
+The distro also runs the host watchdog (`maintenance/host-maintenance.sh`) as a system timer,
+`werkbank-maintenance.timer`, every 15 minutes (logs: `journalctl -u werkbank-maintenance`), as on
+a Linux host: disk space, daily cache and build-cache hygiene, alerts, the registrar's heartbeat,
+and runner upgrades. Runners don't update themselves, so it rebuilds the image when GitHub releases
+a new Actions runner and recreates the runners as they go idle ([runners.md](runners.md#runner-versions)).
+It finds idle runners with `gh` and an App token the registrar mints (`registrar.py <dir> --token`),
+so it needs no gh login and no overflow controller. Its settings go in a `maintenance.env` beside
+`compose.yml`, which `wsl-setup.ps1` copies in (see [alerts.md](alerts.md) for Pushover).
+`df` inside the distro sees the virtual disk's size, not the free space on the Windows drive that
+holds it, so keep an eye on that drive yourself.
 
 An older x64 CPU will be slower than an Apple-silicon Mac; a 2018 6-core desktop ran unit tests
 about 2.3x slower than a Mac Studio. That's the case for making it an overflow tier

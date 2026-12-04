@@ -87,18 +87,24 @@ InDistro 'command -v docker >/dev/null || { apt-get update -qq && DEBIAN_FRONTEN
 Step 'runners'
 if (-not (Test-Path (Join-Path $Source '.env'))) { Write-Host 'no .env (tokens) yet: skipping runners'; return }
 # Interop is off, so the distro cannot read Windows files; pipe each one in: the deployment's
-# compose.yml and .env, plus the werkbank files it uses (the image, the shared compose file and the
-# registrar). Each goes as base64, so binary files (image/keys) arrive intact; text files lose any
+# compose.yml, .env and maintenance.env (if any), plus the werkbank files it uses (the image, the
+# shared compose file, the registrar, and the watchdog with the scripts it calls). Each goes as
+# base64, so binary files (image/keys) arrive intact; text files lose any
 # \r a CRLF checkout (core.autocrlf) added. The image is built once by hand: compose would build it
 # per service, and without buildx the second one fails on the tag the first just made.
-InDistro "mkdir -p $Deploy/werkbank/image/keys $Deploy/werkbank/compose $Deploy/werkbank/registrar && chmod 700 $Deploy"
+InDistro "mkdir -p $Deploy/werkbank/image/keys $Deploy/werkbank/compose $Deploy/werkbank/registrar $Deploy/werkbank/maintenance $Deploy/werkbank/bin && chmod 700 $Deploy"
 $files = @{
   (Join-Path $Source 'compose.yml')            = "$Deploy/compose.yml"
   (Join-Path $Source '.env')                   = "$Deploy/.env"
   (Join-Path $Werkbank 'compose\runner.yml')   = "$Deploy/werkbank/compose/runner.yml"
   (Join-Path $Werkbank 'registrar\registrar.py') = "$Deploy/werkbank/registrar/registrar.py"
   (Join-Path $Werkbank 'registrar\install-systemd.sh') = "$Deploy/werkbank/registrar/install-systemd.sh"
+  (Join-Path $Werkbank 'maintenance\host-maintenance.sh') = "$Deploy/werkbank/maintenance/host-maintenance.sh"
+  (Join-Path $Werkbank 'maintenance\install-systemd.sh') = "$Deploy/werkbank/maintenance/install-systemd.sh"
+  (Join-Path $Werkbank 'bin\roll.sh')         = "$Deploy/werkbank/bin/roll.sh"
+  (Join-Path $Werkbank 'bin\pin-base.sh')     = "$Deploy/werkbank/bin/pin-base.sh"
 }
+if (Test-Path (Join-Path $Source 'maintenance.env')) { $files[(Join-Path $Source 'maintenance.env')] = "$Deploy/maintenance.env" }
 foreach ($f in Get-ChildItem -File (Join-Path $Werkbank 'image')) { $files[$f.FullName] = "$Deploy/werkbank/image/$($f.Name)" }
 foreach ($f in Get-ChildItem -File (Join-Path $Werkbank 'image\keys')) { $files[$f.FullName] = "$Deploy/werkbank/image/keys/$($f.Name)" }
 foreach ($f in $files.Keys) {
@@ -113,14 +119,17 @@ $project = ($Distro.ToLower() -replace '[^a-z0-9_-]', '')
 # register as they start. It holds the App key, from .env; the containers hold none.
 InDistro @"
 set -e
-cd $Deploy && chmod 600 .env && chmod 755 werkbank/image/*.sh werkbank/registrar/*.sh werkbank/registrar/registrar.py
-command -v python3 >/dev/null && command -v openssl >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 openssl >/dev/null; }
+cd $Deploy && chmod 600 .env && chmod 755 werkbank/image/*.sh werkbank/registrar/*.sh werkbank/registrar/registrar.py werkbank/maintenance/*.sh werkbank/bin/*.sh
+# python3 and openssl for the registrar; gh for the watchdog's runner upgrades (bin/roll.sh);
+# buildx, so the watchdog's `docker compose build` can rebuild the image for every service at once.
+command -v python3 >/dev/null && command -v openssl >/dev/null && command -v gh >/dev/null && docker buildx version >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 openssl gh docker-buildx >/dev/null; }
 image=`$(grep -s '^WERKBANK_IMAGE=' .env | cut -d= -f2-); image=`${image:-werkbank-runner:local}
 docker build -q -t "`$image" werkbank/image
 docker volume create ${project}_runner-caches >/dev/null
 docker run --rm --entrypoint chown -v ${project}_runner-caches:/caches "`$image" runner:runner /caches
 werkbank/registrar/install-systemd.sh $Deploy
 docker compose up -d --no-build --remove-orphans
+werkbank/maintenance/install-systemd.sh $Deploy
 docker compose ps --format '{{.Name}} {{.Status}}'
 "@
 

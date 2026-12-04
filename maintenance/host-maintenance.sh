@@ -74,12 +74,14 @@ notify() {
         --form-string "priority=${2:-0}" https://api.pushover.net/1/messages.json \
     || log "pushover: could not send: $1"
 }
-# A token for `gh`: none if gh is logged in, else an App installation token minted from the
-# overflow controller's config (good for an hour). Empty, and logged, if neither is available.
+# A token for `gh`: none if gh is logged in, else an App installation token (good for an hour)
+# minted from the overflow controller's config, or else by the registrar from the runners' own
+# App. Empty, and logged, if none is available.
 gh_token() {
   gh auth status >/dev/null 2>&1 && return 0
   [ -f "$OVERFLOW_CONFIG" ] && /usr/bin/python3 "$WERKBANK/controller/overflow.py" --config "$OVERFLOW_CONFIG" --token 2>/dev/null && return 0
-  log "no gh login, and no token from $OVERFLOW_CONFIG" >&2
+  [ -f "$WERKBANK/registrar/registrar.py" ] && /usr/bin/python3 "$WERKBANK/registrar/registrar.py" "$DIR" --token 2>/dev/null && return 0
+  log "no gh login, and no token from $OVERFLOW_CONFIG or the registrar" >&2
 }
 # Run a command a given number of runs in a row before acting, then once on recovery:
 #   streak NAME true|false  -> prints "alert" on the run the streak reaches STREAK_RUNS,

@@ -23,6 +23,9 @@ If this loop is down, starting containers wait (image/start-runner.sh), then exi
 restarted by Docker; they register as soon as it is back. Running runners are unaffected.
 
 Run:  registrar.py /path/to/deployment [--once]
+      registrar.py /path/to/deployment --token   print an App installation token for the
+        deployment's runners (good for an hour), for tools on a host with no gh login and no
+        overflow controller: the watchdog's runner upgrades (bin/roll.sh) use it.
 The deployment directory holds compose.yml and .env. Only the .env variables that containers name
 in APP_KEY_VAR are read, and .env is re-read for each registration, so a rotated key takes effect
 without a restart. State (what was issued to which container start) and a heartbeat live in
@@ -39,9 +42,10 @@ RECONCILE_SECONDS = 30
 ARCH = {"amd64": "X64", "arm64": "ARM64", "arm": "ARM"}
 
 if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
-    sys.exit("usage: registrar.py /path/to/deployment [--once]")
+    sys.exit("usage: registrar.py /path/to/deployment [--once | --token]")
 DEPLOY = Path(sys.argv[1]).resolve()
 ONCE = "--once" in sys.argv
+TOKEN = "--token" in sys.argv
 STATE = Path(os.path.expanduser("~/Library/Application Support/werkbank/registrar" if sys.platform == "darwin"
                                 else os.environ.get("XDG_STATE_HOME", "~/.local/state") + "/werkbank/registrar"))
 STATE.mkdir(parents=True, exist_ok=True)
@@ -302,8 +306,21 @@ def events(project):
                             cwd=DEPLOY, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 
 
+def print_token(project):
+    """Print an installation token for the App the first running runner container names."""
+    for c in containers(project):
+        s = settings(c)
+        if s.get("APP_ID") and s.get("APP_KEY_VAR"):
+            print(token(s["APP_ID"], s["APP_KEY_VAR"], target(s)[1]))
+            return
+    sys.exit(f"no running runner container in {DEPLOY} names an App (APP_ID, APP_KEY_VAR)")
+
+
 def main():
     project = project_name()
+    if TOKEN:
+        print_token(project)
+        return
     issued = load_issued()
     log(f"registrar for {DEPLOY} (compose project {project}); {len(issued)} registrations on record")
     if ONCE:
