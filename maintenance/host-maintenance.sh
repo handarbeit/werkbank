@@ -208,7 +208,8 @@ fi
 
 # --- overflow controller heartbeat --------------------------------------------
 # controller/overflow.py writes a heartbeat every tick (only if this deployment runs it). If it stops, overflow runners stay
-# hidden (safe, but the spill-over capacity is gone), so say so, at most once an hour.
+# hidden (safe, but the spill-over capacity is gone), so say so, at most once an hour, and say
+# again when it is back.
 # Under host pressure it also hides idle primary runners (`orb-shed`), and those do NOT come back
 # on their own, so a stale heartbeat also restores them (`overflow.py --restore`, every run).
 hb_dir=$( [ -f "$OVERFLOW_CONFIG" ] && /usr/bin/python3 -c 'import json,os,sys
@@ -223,6 +224,10 @@ if [ -f "$hb" ] && [ -n "$(find "$hb" -mmin +5 2>/dev/null)" ]; then
     log "overflow controller heartbeat is stale: $(cat "$hb")"
     notify "CI overflow controller has stopped; slower runners stay hidden until it is back." 1
   fi
+elif [ -f "$hb" ] && [ -f "$STATE/overflow-warned" ]; then
+  rm -f "$STATE/overflow-warned"
+  log "overflow controller heartbeat is back"
+  notify "The CI overflow controller is running again."
 fi
 
 # --- registrar heartbeat ---------------------------------------------------------
