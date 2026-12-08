@@ -249,8 +249,14 @@ if [ -n "$(docker ps -q --filter label=io.handarbeit.werkbank.registrar 2>/dev/n
   if [ ! -f "$reg_hb" ] || [ -n "$(find "$reg_hb" -mmin +5 2>/dev/null)" ]; then
     if [ -z "$(find "$STATE/registrar-warned" -mmin -60 2>/dev/null)" ]; then
       touch "$STATE/registrar-warned"
-      log "registrar heartbeat is stale or missing ($reg_hb)"
-      notify "The runner registrar is not running: runners stop coming back after their jobs." 1
+      reg_stuck="$reg_state/stuck-$(printf '%s' "$(pwd -P)" | tr -c 'A-Za-z0-9' '_')"
+      if [ -n "$(find "$reg_stuck" -mmin -5 2>/dev/null)" ]; then   # running, but every pass fails
+        log "registrar is stuck: $(cat "$reg_stuck")"
+        notify "The runner registrar is stuck ($(cut -d' ' -f3- "$reg_stuck" | cut -c1-120)): runners stop coming back after their jobs." 1
+      else
+        log "registrar heartbeat is stale or missing ($reg_hb)"
+        notify "The runner registrar is not running: runners stop coming back after their jobs." 1
+      fi
     fi
   elif [ -f "$STATE/registrar-warned" ]; then
     rm -f "$STATE/registrar-warned"

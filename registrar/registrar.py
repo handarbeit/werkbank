@@ -52,6 +52,7 @@ STATE.mkdir(parents=True, exist_ok=True)
 _SLUG = "".join(c if c.isascii() and c.isalnum() else "_" for c in str(DEPLOY))
 ISSUED = STATE / f"issued-{_SLUG}.json"
 HEARTBEAT = STATE / f"heartbeat-{_SLUG}"     # the host watchdog alerts when it goes stale
+STUCK = STATE / f"stuck-{_SLUG}"             # the last reconcile error, while reconciling fails
 
 
 def log(msg):
@@ -79,13 +80,43 @@ def env_file_value(name):
     return None
 
 
-def containers(project):
+INSPECT_SECONDS = 20
+
+
+def described(out):
+    """docker inspect's containers. A container gone since `docker ps` makes it exit 1 but still
+    describe the others; reading that as "no containers" would remove every idle registration."""
+    try:
+        return json.loads(out.stdout or b"[]")
+    except ValueError:
+        raise RuntimeError(f"docker inspect: exit {out.returncode}: {out.stderr.decode().strip()[:200]}")
+
+
+def containers(project, unknown=None):
+    """The deployment's runner containers, inspected. One container Docker will not describe (seen
+    with OrbStack while a container was being torn down: `docker inspect` hung for 25 minutes) must
+    not stall the rest, so if inspecting them together times out, each is inspected on its own and
+    the ones that still time out are added to `unknown`. Only if none answers does this raise."""
     ids = docker("ps", "-q", "--filter", f"label={LABEL}", "--filter",
                  f"label=com.docker.compose.project={project}").stdout.decode().split()
     if not ids:
         return []
-    out = docker("inspect", *ids)
-    return json.loads(out.stdout) if out.returncode == 0 else []
+    try:
+        return described(docker("inspect", *ids, timeout=INSPECT_SECONDS))
+    except subprocess.TimeoutExpired:
+        pass
+    found, stuck = [], []
+    for i in ids:
+        try:
+            found += described(docker("inspect", i, timeout=INSPECT_SECONDS))
+        except subprocess.TimeoutExpired:
+            stuck.append(i)
+    if not found:
+        raise RuntimeError(f"docker is not answering: docker inspect timed out for all {len(ids)} runner containers")
+    log(f"docker inspect timed out for {', '.join(stuck)}; carrying on with the other {len(found)}")
+    if unknown is not None:
+        unknown.update(stuck)
+    return found
 
 
 def settings(c):
@@ -284,9 +315,12 @@ def remove_runner(entry):
 def reconcile(project, issued):
     """Register every running container whose current start has no registration yet, and clean up
     after containers that stopped or started again."""
-    running = containers(project)
+    stuck = set()
+    running = containers(project, stuck)
     live = {c["Id"]: c for c in running if c["State"]["Running"]}
     for cid, entry in list(issued.items()):
+        if any(cid.startswith(i) for i in stuck):
+            continue                        # Docker would not say; keep its registration for now
         c = live.get(cid)
         if c and c["State"]["StartedAt"] == entry["started"]:
             continue
@@ -297,6 +331,7 @@ def reconcile(project, issued):
             issue(c, issued)
     save_issued(issued)
     HEARTBEAT.write_text(time.strftime("%F %T") + "\n")
+    STUCK.unlink(missing_ok=True)
 
 
 def events(project):
@@ -334,6 +369,8 @@ def main():
             reconcile(project, issued)
         except Exception as e:
             log(f"reconcile failed: {e}")
+            # The heartbeat stays stale (nothing is being registered); this says why, for the alert.
+            STUCK.write_text(f"{time.strftime('%F %T')} {e}"[:300] + "\n")
             time.sleep(5)
             continue
         # Wake on the next start or exit, or after RECONCILE_SECONDS to catch anything missed.

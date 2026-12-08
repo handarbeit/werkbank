@@ -9,7 +9,7 @@ when it has to act or when something needs a person:
 | Runners down: another host's runners are missing (`EXPECT_RUNNERS`, below) | 1 |
 | Docker not reachable on this host, two runs in a row | 1 |
 | Overflow controller stopped (repeated hourly while it stays down) | 1 |
-| Runner registrar stopped (repeated hourly while it stays down) | 1 |
+| Runner registrar stopped or stuck, e.g. Docker not answering (repeated hourly while it lasts) | 1 |
 | Disk space low, disk space recovered, runners back, Docker back, controller back, registrar back | 0 |
 | Runner image rebuilt (or failed to), broken pnpm store wiped | 0 |
 
