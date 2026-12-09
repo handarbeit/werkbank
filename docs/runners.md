@@ -74,6 +74,37 @@ and targeted with `vars.LIGHT_RUNNER`. Heavy jobs can't take them, and they keep
 GitHub-hosted runners have an outage. Most of a light job is the ~20 s container restart, so a few
 replicas keep up with bursts. They aren't for builds or tests.
 
+## Fresh runners: a new container for every job
+
+The ephemeral model restarts the *same* container after each job, and `clean-start.sh` wipes the
+job's files. Jobs have sudo, though, so a job can change what `clean-start.sh` doesn't wipe, such as
+a binary in `/usr/bin`, and the next job in that container runs it. Jobs that hold production
+secrets (deploys, scheduled jobs with API tokens) shouldn't share a container's history with
+other repos' builds.
+
+For those, give a service `restart: "no"` and the label `io.handarbeit.werkbank.fresh: "true"`,
+leave out the shared `runner-caches` volume (`volumes: !reset []`), and give it a runner label of
+its own that only those jobs target:
+
+```yaml
+  secure:
+    extends: { file: werkbank/compose/runner.yml, service: runner }
+    restart: "no"
+    labels:
+      io.handarbeit.werkbank.registrar: jit
+      io.handarbeit.werkbank.fresh: "true"
+    volumes: !reset []
+    environment: { ..., LABELS: my-secure-label }
+    deploy: { replicas: 2 }
+```
+
+When its job ends the container exits; the registrar removes it and runs
+`docker compose up -d --no-recreate` for the service, which creates a replacement from the image.
+Nothing a job did reaches the next one, and `sudo apt-get install` still works within a job. A new
+container takes a few seconds longer to be ready than a restarted one, and pnpm and Playwright
+download from scratch each time. (A read-only root filesystem doesn't work instead: the runner
+writes its registration into its own directory.)
+
 ## Safe restarts: `bin/roll.sh`
 
 **Never recreate runners with a bare `docker compose up -d`** after a config change: it kills

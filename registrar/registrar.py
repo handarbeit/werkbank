@@ -312,9 +312,37 @@ def remove_runner(entry):
     return True
 
 
+# A service labelled io.handarbeit.werkbank.fresh=true (with `restart: "no"`) gets a new container
+# for every job instead of the same one restarted: once its job is done and it exits, it is removed
+# here and compose creates a replacement from the image. Nothing a job did, as root or not, reaches
+# the next job. For runners that hold production secrets (docs/runners.md, "Fresh runners").
+FRESH = "io.handarbeit.werkbank.fresh=true"
+_fresh_started = []
+_fresh_services = set()   # remembered, so a service whose containers were all removed still comes back
+
+
+def renew_fresh(project):
+    exited = docker("ps", "-aq", "--filter", f"label={FRESH}", "--filter", f"label=com.docker.compose.project={project}",
+                    "--filter", "status=exited", "--filter", "status=dead"
+                    ).stdout.decode().split()
+    _fresh_services.update(docker("ps", "-a", "--format", '{{.Label "com.docker.compose.service"}}', "--filter", f"label={FRESH}",
+                          "--filter", f"label=com.docker.compose.project={project}").stdout.decode().split())
+    services = _fresh_services
+    if exited:
+        docker("rm", "-f", *exited)
+    if services and (exited or not _fresh_started):   # and once at startup, e.g. after a reboot
+        _fresh_started.append(True)
+        out = docker("compose", "up", "-d", "--no-recreate", "--no-build", "--pull", "never", *sorted(services), timeout=180)
+        if out.returncode:
+            log(f"fresh runners: compose up failed: {out.stderr.decode().strip()[-300:]}")
+        elif exited:
+            log(f"fresh runners: replaced {len(exited)} finished container(s) in {', '.join(sorted(services))}")
+
+
 def reconcile(project, issued):
     """Register every running container whose current start has no registration yet, and clean up
     after containers that stopped or started again."""
+    renew_fresh(project)
     stuck = set()
     running = containers(project, stuck)
     live = {c["Id"]: c for c in running if c["State"]["Running"]}
